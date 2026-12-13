@@ -1,9 +1,8 @@
 /**
- * Optional hardcoded Google Apps Script Web App URL.
- * Leave blank ('') to configure dynamically in the app or via `?api=<web-app-url>` share links.
- * To pre-connect every neighbor automatically on the bare URL, paste your `/exec` URL below and rebuild.
+ * Default Google Apps Script Web App URL baked into the live app so every neighbor connects automatically.
  */
-export const DEFAULT_API_URL = '';
+export const DEFAULT_API_URL =
+  'https://script.google.com/macros/s/AKfycbye8uHWbzCZUdtlECB3ptjgbwoPIDdPlcAfQtVkhzd5DnKtIrWpgJ07eYy8HXTJTUnF/exec';
 
 export const GOOGLE_SHEET_URL =
   'https://docs.google.com/spreadsheets/d/1Fl5f96mYc9ODW3x9NXVbL6k3JBAAruDe7y-9A7BBsuA/edit';
@@ -126,6 +125,6 @@ export function saveMapView(view: SavedMapView): void {
 export function buildNeighborShareUrl(apiUrl: string): string {
   const base = `${window.location.origin}${window.location.pathname}`;
   const trimmed = apiUrl.trim();
-  if (!trimmed) return base;
+  if (!trimmed || trimmed === DEFAULT_API_URL) return base;
   return `${base}?api=${encodeURIComponent(trimmed)}`;
 }

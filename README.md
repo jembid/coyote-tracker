@@ -17,18 +17,13 @@ Free, mobile- and tablet-first neighborhood coyote sighting map PWA to help neig
 - **Installable PWA:** Add to Home Screen on iPhone Safari or Android Chrome for quick one-tap access during walks.
 - **Optional Neighborhood PIN:** Set `POST_PIN` in the Google Sheet's `Settings` tab to require a PIN before neighbors can post new sightings.
 
-## 60-Second Free Backend Connection (Google Sheets + Apps Script)
+## Live Community Backend (Connected)
 
-The app works immediately in Local Mode on your device. To share live sightings across all neighbors for free:
+`https://jembid.github.io/coyote-tracker/` is pre-connected to the shared Google Sheets Apps Script database in `src/config.ts`, so neighbors simply open the link on their phone or tablet and can view and post sightings right away.
 
-1. Open your [CoyoteTracker Neighborhood Sightings Google Sheet](https://docs.google.com/spreadsheets/d/1Fl5f96mYc9ODW3x9NXVbL6k3JBAAruDe7y-9A7BBsuA/edit).
-2. Click **Extensions → Apps Script**, replace the editor code with [`backend/Code.gs`](backend/Code.gs), and click **Save**.
-3. Click **Deploy → New deployment → Web app**:
-   - **Execute as:** `Me`
-   - **Who has access:** `Anyone`
-4. Authorize when prompted and copy the Web App URL (ends in `/exec`).
-5. Open **CoyoteTracker → Local Mode / Sync → Test & Connect** and paste the URL. Use **Copy Neighbor Share Link** to send a one-tap link (`?api=...`) that auto-connects every neighbor's phone!
-   - *(Optional)* Paste your `/exec` URL into `DEFAULT_API_URL` in `src/config.ts` and push to `main` so even the bare `https://jembid.github.io/coyote-tracker/` URL connects automatically for everyone.
+You can manage sightings or customize neighborhood settings anytime in your [CoyoteTracker Neighborhood Sightings Google Sheet](https://docs.google.com/spreadsheets/d/1Fl5f96mYc9ODW3x9NXVbL6k3JBAAruDe7y-9A7BBsuA/edit):
+- **`Sightings` tab:** Delete or hide (`status = hidden`) any row directly in the spreadsheet.
+- **`Settings` tab:** Edit `NEIGHBORHOOD_NAME` (header badge), `POST_PIN` (optional PIN required to post), or `MAX_AGE_DAYS` (default `30`).
 
 ## Local Development
 

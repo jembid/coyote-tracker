@@ -41,6 +41,14 @@ class ResizeObserverMock {
 }
 globalThis.ResizeObserver = ResizeObserverMock as unknown as typeof ResizeObserver;
 
+vi.mock('../../config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../config')>();
+  return {
+    ...actual,
+    readConfiguredApiUrl: vi.fn(() => ''),
+  };
+});
+
 import App from '../../App';
 
 describe('App end-to-end flows', () => {
