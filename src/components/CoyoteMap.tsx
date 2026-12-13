@@ -36,12 +36,19 @@ const DIRECTION_ANGLE = Object.fromEntries(
 ) as Record<string, number | null>;
 
 function createSightingIcon(sighting: Sighting, isSelected: boolean): L.DivIcon {
-  const tier = getFreshnessTier(sighting.spottedAt);
-  const countText = sighting.count >= 5 ? '5+' : String(sighting.count);
-  const angle = DIRECTION_ANGLE[sighting.direction];
+  const rawTier = getFreshnessTier(sighting.spottedAt);
+  const tier =
+    rawTier === 'active' || rawTier === 'recent' || rawTier === 'week' || rawTier === 'older'
+      ? rawTier
+      : 'older';
+  const safeCount = Math.max(1, Math.min(20, Math.round(Number(sighting.count)) || 1));
+  const countText = safeCount >= 5 ? '5+' : String(safeCount);
+  const rawAngle = DIRECTION_ANGLE[sighting.direction];
+  const safeAngle =
+    typeof rawAngle === 'number' && Number.isFinite(rawAngle) ? Math.round(rawAngle) : null;
   const arrowHtml =
-    angle !== null && angle !== undefined
-      ? `<span class="ct-dir-arrow" style="transform: translateX(-50%) rotate(${angle}deg)"></span>`
+    safeAngle !== null
+      ? `<span class="ct-dir-arrow" style="transform: translateX(-50%) rotate(${safeAngle}deg)"></span>`
       : '';
 
   return L.divIcon({

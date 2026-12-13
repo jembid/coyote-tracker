@@ -1,4 +1,57 @@
-import type { NewSightingInput, Sighting } from '../types/sighting';
+import type { BehaviorType, NewSightingInput, Sighting, TravelDirection } from '../types/sighting';
+
+const ALLOWED_BEHAVIORS = new Set<BehaviorType>(['passing', 'lingering', 'approached', 'den_pups']);
+const ALLOWED_DIRECTIONS = new Set<TravelDirection>([
+  'unknown',
+  'stationary',
+  'N',
+  'NE',
+  'E',
+  'SE',
+  'S',
+  'SW',
+  'W',
+  'NW',
+]);
+
+function roundPrivacyCoord(value: number): number {
+  // 4 decimal places (~11m) keeps block-level accuracy without exposing exact house coordinates
+  return Number(value.toFixed(4));
+}
+
+export function sanitizeRemoteSighting(raw: unknown): Sighting | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const id = typeof r.id === 'string' ? r.id.trim().slice(0, 64) : '';
+  const lat = Number(r.lat);
+  const lng = Number(r.lng);
+  if (!id || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+
+  const createdMs = Date.parse(String(r.createdAt || ''));
+  const spottedMs = Date.parse(String(r.spottedAt || ''));
+  const nowIso = new Date().toISOString();
+  const createdAt = Number.isFinite(createdMs) ? new Date(createdMs).toISOString() : nowIso;
+  const spottedAt = Number.isFinite(spottedMs) ? new Date(spottedMs).toISOString() : createdAt;
+
+  const rawBehavior = String(r.behavior || 'passing') as BehaviorType;
+  const rawDirection = String(r.direction || 'unknown') as TravelDirection;
+
+  return {
+    id,
+    createdAt,
+    spottedAt,
+    lat: roundPrivacyCoord(lat),
+    lng: roundPrivacyCoord(lng),
+    count: Math.max(1, Math.min(20, Math.round(Number(r.count)) || 1)),
+    behavior: ALLOWED_BEHAVIORS.has(rawBehavior) ? rawBehavior : 'passing',
+    direction: ALLOWED_DIRECTIONS.has(rawDirection) ? rawDirection : 'unknown',
+    landmark: typeof r.landmark === 'string' ? r.landmark.trim().slice(0, 120) : '',
+    notes: typeof r.notes === 'string' ? r.notes.trim().slice(0, 320) : '',
+    reporter: typeof r.reporter === 'string' ? r.reporter.trim().slice(0, 40) : '',
+    confirmations: Math.max(0, Math.min(10000, Math.round(Number(r.confirmations)) || 0)),
+  };
+}
 
 const LOCAL_SIGHTINGS_KEY = 'coyotetracker_sightings_v1';
 const CLOUD_CACHE_KEY = 'coyotetracker_cloud_cache_v1';
@@ -152,8 +205,8 @@ export function createLocalSighting(input: NewSightingInput): Sighting {
     id: generateSightingId(),
     createdAt: nowIso,
     spottedAt: input.spottedAt || nowIso,
-    lat: Number(input.lat.toFixed(6)),
-    lng: Number(input.lng.toFixed(6)),
+    lat: roundPrivacyCoord(input.lat),
+    lng: roundPrivacyCoord(input.lng),
     count: Math.max(1, Math.min(20, Math.round(input.count) || 1)),
     behavior: input.behavior,
     direction: input.direction,
@@ -203,7 +256,10 @@ export async function fetchCloudSightings(apiUrl: string): Promise<CloudFetchRes
   if (!data.ok || !Array.isArray(data.sightings)) {
     throw new Error(data.error || 'Unexpected response from Google Apps Script');
   }
-  const sorted = sortSightingsNewest(data.sightings);
+  const validSightings = data.sightings
+    .map((item) => sanitizeRemoteSighting(item))
+    .filter((item): item is Sighting => item !== null);
+  const sorted = sortSightingsNewest(validSightings);
   writeJsonArray(CLOUD_CACHE_KEY, sorted);
   return {
     sightings: sorted,
@@ -267,12 +323,13 @@ export async function createCloudSighting(
     error?: string;
     sighting?: Sighting;
   };
-  if (!data.ok || !data.sighting) {
+  const sanitized = sanitizeRemoteSighting(data.sighting);
+  if (!data.ok || !sanitized) {
     throw new Error(data.error || 'Could not save sighting to Google Sheet');
   }
-  markOwnId(data.sighting.id);
-  markConfirmedId(data.sighting.id);
-  return data.sighting;
+  markOwnId(sanitized.id);
+  markConfirmedId(sanitized.id);
+  return sanitized;
 }
 
 export async function confirmCloudSighting(apiUrl: string, id: string): Promise<number> {
@@ -293,12 +350,16 @@ export async function confirmCloudSighting(apiUrl: string, id: string): Promise<
   return data.confirmations;
 }
 
-export async function flagCloudSighting(apiUrl: string, id: string): Promise<{ hidden: boolean }> {
+export async function flagCloudSighting(
+  apiUrl: string,
+  id: string,
+  pin = ''
+): Promise<{ hidden: boolean }> {
   const res = await fetch(apiUrl, {
     method: 'POST',
     redirect: 'follow',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ action: 'flag', id }),
+    body: JSON.stringify({ action: 'flag', id, pin }),
   });
   if (!res.ok) {
     throw new Error(`Flag request failed (HTTP ${res.status})`);

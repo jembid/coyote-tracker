@@ -273,6 +273,9 @@ export function ReportSheet({
               value={reporter}
               onChange={(e) => setReporter(e.target.value)}
             />
+            <span className="field-hint">
+              For your privacy, avoid sharing exact home addresses or full names.
+            </span>
           </div>
 
           {pinRequired && (

@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Check, Copy, ExternalLink, Link2, Share2, X } from 'lucide-react';
+import { Check, Copy, Link2, Share2, X } from 'lucide-react';
 import appsScriptCode from '../../backend/Code.gs?raw';
-import { buildNeighborShareUrl, GOOGLE_SHEET_URL, isValidAppsScriptUrl } from '../config';
+import { buildNeighborShareUrl, isValidAppsScriptUrl } from '../config';
 import { testCloudConnection } from '../lib/storage';
 import type { SyncStatus } from '../types/sighting';
 
@@ -28,7 +28,7 @@ export function SyncSetupModal({
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  const shareUrl = buildNeighborShareUrl(currentApiUrl);
+  const shareUrl = buildNeighborShareUrl();
 
   async function handleConnect() {
     const trimmed = urlInput.trim();
@@ -175,11 +175,7 @@ export function SyncSetupModal({
             <span className="field-label">60-Second $0 Backend Setup (One-Time)</span>
             <ol className="setup-steps">
               <li>
-                Open your{' '}
-                <a href={GOOGLE_SHEET_URL} target="_blank" rel="noreferrer">
-                  CoyoteTracker Google Sheet <ExternalLink size={12} style={{ verticalAlign: '-1px' }} />
-                </a>
-                .
+                Open your <strong>CoyoteTracker Google Sheet</strong> in Google Drive.
               </li>
               <li>
                 Click <strong>Extensions &rarr; Apps Script</strong>, replace the editor contents with

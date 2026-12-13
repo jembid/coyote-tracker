@@ -1,4 +1,4 @@
-const CACHE_NAME = 'coyotetracker-shell-v3';
+const CACHE_NAME = 'coyotetracker-shell-v4';
 const APP_SHELL_URLS = ['./', './index.html', './manifest.webmanifest', './icons/favicon.svg', './icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {

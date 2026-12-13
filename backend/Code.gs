@@ -1,15 +1,12 @@
 /**
- * CoyoteTracker — $0 Google Sheets + Apps Script Community Backend
+ * CoyoteTracker — Hardened $0 Google Sheets + Apps Script Community Backend
  *
- * SETUP (takes ~60 seconds):
+ * SETUP / UPDATE:
  * 1. Open your "CoyoteTracker Neighborhood Sightings" Google Sheet.
  * 2. Click Extensions -> Apps Script.
- * 3. Delete any code in Code.gs and paste this entire file, then Save.
- * 4. Click Deploy -> New deployment -> Select type: Web app.
- *    - Execute as: Me
- *    - Who has access: Anyone
- * 5. Click Deploy, authorize when prompted, and copy the Web App URL (ends in /exec).
- * 6. Paste that Web App URL into CoyoteTracker -> Sync / Share -> Connect.
+ * 3. Replace Code.gs with this entire file and click Save.
+ * 4. Click Deploy -> Manage deployments -> Edit (pencil) -> Version: New version -> Deploy
+ *    (or Deploy -> New deployment -> Web app -> Execute as: Me, Who has access: Anyone).
  */
 
 const SHEET_SIGHTINGS = 'Sightings';
@@ -33,6 +30,11 @@ const SIGHTINGS_HEADERS = [
 
 const ALLOWED_BEHAVIORS = ['passing', 'lingering', 'approached', 'den_pups'];
 const ALLOWED_DIRECTIONS = ['unknown', 'stationary', 'N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+
+const MAX_ACTIVE_SHEET_ROWS = 5000;
+const MAX_CREATES_PER_MINUTE = 20;
+const MAX_ACTIONS_PER_MINUTE = 40;
+const DUPLICATE_WINDOW_SEC = 90;
 
 function jsonResponse(payload) {
   return ContentService.createTextOutput(JSON.stringify(payload)).setMimeType(
@@ -92,13 +94,13 @@ function getSettings_(settingsSheet) {
 
 function sanitizeText_(value, maxLen) {
   let str = String(value == null ? '' : value)
-    .replace(/[\r\n]+/g, ' ')
+    .replace(/[\u0000-\u001F\u007F]+/g, ' ')
     .trim();
   if (str.length > maxLen) {
     str = str.slice(0, maxLen);
   }
   // Prevent spreadsheet formula injection
-  if (/^[=+\-@]/.test(str)) {
+  if (/^[=+\-@|]/.test(str)) {
     str = "'" + str;
   }
   return str;
@@ -111,6 +113,39 @@ function parseIsoOrNow_(value) {
     return new Date().toISOString();
   }
   return d.toISOString();
+}
+
+function clampSpottedAtIso_(value, maxAgeDays) {
+  const nowMs = Date.now();
+  const minMs = nowMs - maxAgeDays * 24 * 60 * 60 * 1000;
+  const maxMs = nowMs + 5 * 60 * 1000;
+  const parsed = new Date(String(value || '').trim()).getTime();
+  if (isNaN(parsed)) {
+    return new Date(nowMs).toISOString();
+  }
+  const clamped = Math.max(minMs, Math.min(maxMs, parsed));
+  return new Date(clamped).toISOString();
+}
+
+function checkRateLimit_(bucket, limitPerMinute) {
+  const cache = CacheService.getScriptCache();
+  const minuteKey = 'rl_' + bucket + '_' + Math.floor(Date.now() / 60000);
+  const current = parseInt(cache.get(minuteKey) || '0', 10) || 0;
+  if (current >= limitPerMinute) {
+    return false;
+  }
+  cache.put(minuteKey, String(current + 1), 90);
+  return true;
+}
+
+function isRecentDuplicate_(latRounded, lngRounded, count, behavior) {
+  const cache = CacheService.getScriptCache();
+  const sigKey = 'dup_' + latRounded + '_' + lngRounded + '_' + count + '_' + behavior;
+  if (cache.get(sigKey)) {
+    return true;
+  }
+  cache.put(sigKey, '1', DUPLICATE_WINDOW_SEC);
+  return false;
 }
 
 function listActiveSightings_(sightingsSheet, maxAgeDays) {
@@ -150,15 +185,15 @@ function listActiveSightings_(sightingsSheet, maxAgeDays) {
       id: id,
       createdAt: parseIsoOrNow_(r[1]),
       spottedAt: spottedAt,
-      lat: Number(lat.toFixed(6)),
-      lng: Number(lng.toFixed(6)),
+      lat: Number(lat.toFixed(4)),
+      lng: Number(lng.toFixed(4)),
       count: count,
       behavior: behavior,
       direction: direction,
       landmark: String(r[8] || '').replace(/^'/, ''),
       notes: String(r[9] || '').replace(/^'/, ''),
       reporter: String(r[10] || '').replace(/^'/, ''),
-      confirmations: Math.max(0, parseInt(r[11], 10) || 0),
+      confirmations: Math.max(0, Math.min(10000, parseInt(r[11], 10) || 0)),
     });
   }
 
@@ -202,7 +237,11 @@ function doPost(e) {
     lock.waitLock(10000);
     const sheets = ensureSheets_();
     const settings = getSettings_(sheets.settingsSheet);
-    const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    const rawContents = (e && e.postData && e.postData.contents) || '{}';
+    if (rawContents.length > 8192) {
+      return jsonResponse({ ok: false, error: 'Payload too large.' });
+    }
+    const body = JSON.parse(rawContents);
     const action = String(body.action || 'create');
 
     if (action === 'create') {
@@ -214,6 +253,20 @@ function doPost(e) {
         });
       }
 
+      if (!checkRateLimit_('create', MAX_CREATES_PER_MINUTE)) {
+        return jsonResponse({
+          ok: false,
+          error: 'Too many sightings posted right now. Please wait a minute and try again.',
+        });
+      }
+
+      if (sheets.sightingsSheet.getLastRow() >= MAX_ACTIVE_SHEET_ROWS) {
+        return jsonResponse({
+          ok: false,
+          error: 'Sheet row limit reached. Ask the neighborhood owner to archive old rows.',
+        });
+      }
+
       const item = body.sighting || {};
       const lat = Number(item.lat);
       const lng = Number(item.lng);
@@ -221,6 +274,8 @@ function doPost(e) {
         return jsonResponse({ ok: false, error: 'Invalid map coordinates.' });
       }
 
+      const latRounded = Number(lat.toFixed(4));
+      const lngRounded = Number(lng.toFixed(4));
       const count = Math.max(1, Math.min(20, parseInt(item.count, 10) || 1));
       const behavior =
         ALLOWED_BEHAVIORS.indexOf(String(item.behavior)) >= 0 ? String(item.behavior) : 'passing';
@@ -229,23 +284,33 @@ function doPost(e) {
           ? String(item.direction)
           : 'unknown';
 
+      if (isRecentDuplicate_(latRounded, lngRounded, count, behavior)) {
+        return jsonResponse({
+          ok: false,
+          error: 'A matching sighting was just posted here. Tap the marker to confirm (+1) instead.',
+        });
+      }
+
       const nowIso = new Date().toISOString();
-      const id = sanitizeText_(item.id || Utilities.getUuid(), 64);
-      const spottedAt = parseIsoOrNow_(item.spottedAt || nowIso);
+      const id = 'ct_' + Utilities.getUuid().replace(/-/g, '').slice(0, 12);
+      const spottedAt = clampSpottedAtIso_(item.spottedAt || nowIso, settings.maxAgeDays);
+      const landmark = sanitizeText_(item.landmark, 120);
+      const notes = sanitizeText_(item.notes, 320);
+      const reporter = sanitizeText_(item.reporter, 40);
 
       const row = [
         id,
         nowIso,
         spottedAt,
-        Number(lat.toFixed(6)),
-        Number(lng.toFixed(6)),
+        latRounded,
+        lngRounded,
         count,
         behavior,
         direction,
-        sanitizeText_(item.landmark, 120),
-        sanitizeText_(item.notes, 320),
-        sanitizeText_(item.reporter, 40),
-        Math.max(1, parseInt(item.confirmations, 10) || 1),
+        landmark,
+        notes,
+        reporter,
+        1,
         0,
         'active',
       ];
@@ -258,20 +323,35 @@ function doPost(e) {
           id: id,
           createdAt: nowIso,
           spottedAt: spottedAt,
-          lat: Number(lat.toFixed(6)),
-          lng: Number(lng.toFixed(6)),
+          lat: latRounded,
+          lng: lngRounded,
           count: count,
           behavior: behavior,
           direction: direction,
-          landmark: sanitizeText_(item.landmark, 120).replace(/^'/, ''),
-          notes: sanitizeText_(item.notes, 320).replace(/^'/, ''),
-          reporter: sanitizeText_(item.reporter, 40).replace(/^'/, ''),
-          confirmations: Math.max(1, parseInt(item.confirmations, 10) || 1),
+          landmark: landmark.replace(/^'/, ''),
+          notes: notes.replace(/^'/, ''),
+          reporter: reporter.replace(/^'/, ''),
+          confirmations: 1,
         },
       });
     }
 
     if (action === 'confirm' || action === 'flag') {
+      if (!checkRateLimit_('act', MAX_ACTIONS_PER_MINUTE)) {
+        return jsonResponse({
+          ok: false,
+          error: 'Too many requests right now. Please try again shortly.',
+        });
+      }
+
+      if (action === 'flag' && settings.postPin && String(body.pin || '').trim() !== settings.postPin) {
+        return jsonResponse({
+          ok: false,
+          code: 'INVALID_PIN',
+          error: 'Neighborhood PIN required to flag a sighting.',
+        });
+      }
+
       const targetId = String(body.id || '').trim();
       if (!targetId) {
         return jsonResponse({ ok: false, error: 'Missing sighting id.' });
@@ -297,7 +377,7 @@ function doPost(e) {
 
       if (action === 'confirm') {
         const currentConf = parseInt(sheets.sightingsSheet.getRange(rowIndex, 12).getValue(), 10) || 0;
-        const nextConf = currentConf + 1;
+        const nextConf = Math.min(10000, currentConf + 1);
         sheets.sightingsSheet.getRange(rowIndex, 12).setValue(nextConf);
         return jsonResponse({ ok: true, id: targetId, confirmations: nextConf });
       }
@@ -305,10 +385,12 @@ function doPost(e) {
       const currentFlags = parseInt(sheets.sightingsSheet.getRange(rowIndex, 13).getValue(), 10) || 0;
       const nextFlags = currentFlags + 1;
       sheets.sightingsSheet.getRange(rowIndex, 13).setValue(nextFlags);
-      if (nextFlags >= 3) {
+      // Only auto-hide at 3 flags if posting PIN is enabled; otherwise leave visible for owner review.
+      const shouldHide = Boolean(settings.postPin) && nextFlags >= 3;
+      if (shouldHide) {
         sheets.sightingsSheet.getRange(rowIndex, 14).setValue('hidden');
       }
-      return jsonResponse({ ok: true, id: targetId, flags: nextFlags, hidden: nextFlags >= 3 });
+      return jsonResponse({ ok: true, id: targetId, flags: nextFlags, hidden: shouldHide });
     }
 
     return jsonResponse({ ok: false, error: 'Unsupported action: ' + action });

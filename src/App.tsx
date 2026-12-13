@@ -13,6 +13,7 @@ import {
   DEFAULT_ZOOM_NEIGHBORHOOD,
   readConfiguredApiUrl,
   readSavedMapView,
+  readSavedPin,
   saveConfiguredApiUrl,
   saveMapView,
 } from './config';
@@ -312,7 +313,7 @@ export function App() {
       if (!apiUrl) return;
       setIsDetailBusy(true);
       try {
-        const res = await flagCloudSighting(apiUrl, id);
+        const res = await flagCloudSighting(apiUrl, id, readSavedPin());
         setFlaggedIds(readFlaggedIds());
         if (res.hidden) {
           setSightings((prev) => prev.filter((item) => item.id !== id));
@@ -348,9 +349,9 @@ export function App() {
       const text = `Coyote Alert: ${s.count} ${s.count === 1 ? 'coyote' : 'coyotes'} (${
         BEHAVIOR_META[s.behavior].shortLabel
       }) near ${place}${distPart}. Protect pets!`;
-      const shareUrl = `${window.location.origin}${window.location.pathname}${
-        apiUrl ? `?api=${encodeURIComponent(apiUrl)}` : ''
-      }#sighting=${encodeURIComponent(s.id)}`;
+      const shareUrl = `${window.location.origin}${window.location.pathname}#sighting=${encodeURIComponent(
+        s.id
+      )}`;
 
       try {
         if (navigator.share) {

@@ -4,9 +4,6 @@
 export const DEFAULT_API_URL =
   'https://script.google.com/macros/s/AKfycbye8uHWbzCZUdtlECB3ptjgbwoPIDdPlcAfQtVkhzd5DnKtIrWpgJ07eYy8HXTJTUnF/exec';
 
-export const GOOGLE_SHEET_URL =
-  'https://docs.google.com/spreadsheets/d/1Fl5f96mYc9ODW3x9NXVbL6k3JBAAruDe7y-9A7BBsuA/edit';
-
 export const DEFAULT_CENTER: [number, number] = [39.8283, -98.5795];
 export const DEFAULT_ZOOM_OVERVIEW = 4;
 export const DEFAULT_ZOOM_NEIGHBORHOOD = 15;
@@ -22,12 +19,20 @@ export interface SavedMapView {
   zoom: number;
 }
 
+const APPS_SCRIPT_EXEC_PATH_RE = /^\/macros\/s\/[A-Za-z0-9_-]+\/exec$/;
+
 export function isValidAppsScriptUrl(value: string): boolean {
   const trimmed = value.trim();
   if (!trimmed) return false;
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname === 'script.google.com' &&
+      !parsed.username &&
+      !parsed.password &&
+      APPS_SCRIPT_EXEC_PATH_RE.test(parsed.pathname)
+    );
   } catch {
     return false;
   }
@@ -35,23 +40,12 @@ export function isValidAppsScriptUrl(value: string): boolean {
 
 export function readConfiguredApiUrl(): string {
   try {
-    const url = new URL(window.location.href);
-    const fromQuery = url.searchParams.get('api');
-    if (fromQuery && isValidAppsScriptUrl(fromQuery)) {
-      const cleaned = fromQuery.trim();
-      localStorage.setItem(KEY_API_URL, cleaned);
-      url.searchParams.delete('api');
-      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
-      return cleaned;
-    }
-  } catch {
-    // ignore URL parsing issues in non-browser environments
-  }
-
-  try {
     const stored = localStorage.getItem(KEY_API_URL);
     if (stored && isValidAppsScriptUrl(stored)) {
       return stored.trim();
+    }
+    if (stored) {
+      localStorage.removeItem(KEY_API_URL);
     }
   } catch {
     // ignore storage errors
@@ -122,9 +116,6 @@ export function saveMapView(view: SavedMapView): void {
   }
 }
 
-export function buildNeighborShareUrl(apiUrl: string): string {
-  const base = `${window.location.origin}${window.location.pathname}`;
-  const trimmed = apiUrl.trim();
-  if (!trimmed || trimmed === DEFAULT_API_URL) return base;
-  return `${base}?api=${encodeURIComponent(trimmed)}`;
+export function buildNeighborShareUrl(): string {
+  return `${window.location.origin}${window.location.pathname}`;
 }

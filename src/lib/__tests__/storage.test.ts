@@ -8,6 +8,7 @@ import {
   readConfirmedIds,
   readLocalSightings,
   readOwnIds,
+  sanitizeRemoteSighting,
 } from '../storage';
 
 describe('storage repository', () => {
@@ -127,5 +128,27 @@ describe('storage repository', () => {
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       })
     );
+  });
+
+  it('sanitizes remote sightings, rejects invalid coordinates, and rounds to 4 decimals for privacy', () => {
+    expect(sanitizeRemoteSighting({ id: 'x', lat: 95, lng: 0 })).toBeNull();
+    expect(sanitizeRemoteSighting(null)).toBeNull();
+
+    const clean = sanitizeRemoteSighting({
+      id: 'ct_123',
+      lat: 34.052234,
+      lng: -118.243689,
+      count: '<img src=x onerror=alert(1)>',
+      behavior: 'evil_behavior',
+      direction: 'UP',
+      confirmations: 9999999,
+    });
+    expect(clean).not.toBeNull();
+    expect(clean!.lat).toBe(34.0522);
+    expect(clean!.lng).toBe(-118.2437);
+    expect(clean!.count).toBe(1);
+    expect(clean!.behavior).toBe('passing');
+    expect(clean!.direction).toBe('unknown');
+    expect(clean!.confirmations).toBe(10000);
   });
 });
