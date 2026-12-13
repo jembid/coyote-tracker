@@ -14,7 +14,6 @@ import {
   readConfiguredApiUrl,
   readSavedMapView,
   readSavedPin,
-  saveConfiguredApiUrl,
   saveMapView,
 } from './config';
 import {
@@ -51,7 +50,7 @@ import {
 } from './types/sighting';
 
 export function App() {
-  const [apiUrl, setApiUrl] = useState<string>(() => readConfiguredApiUrl());
+  const apiUrl = useMemo(() => readConfiguredApiUrl(), []);
   const [sightings, setSightings] = useState<Sighting[]>(() =>
     readConfiguredApiUrl() ? readCachedCloudSightings() : readLocalSightings()
   );
@@ -586,19 +585,8 @@ export function App() {
 
       {syncModalOpen && (
         <SyncSetupModal
-          currentApiUrl={apiUrl}
           syncStatus={syncStatus}
           onClose={() => setSyncModalOpen(false)}
-          onConnect={async (nextUrl) => {
-            saveConfiguredApiUrl(nextUrl);
-            setApiUrl(nextUrl);
-            await syncFromCloud(nextUrl);
-          }}
-          onDisconnect={() => {
-            saveConfiguredApiUrl('');
-            setApiUrl('');
-            void syncFromCloud('');
-          }}
         />
       )}
 

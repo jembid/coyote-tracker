@@ -1,4 +1,4 @@
-import { AlertTriangle, Cloud, Layers, MapPin, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, Layers, MapPin, Share2, ShieldAlert } from 'lucide-react';
 import { formatDistance } from '../lib/geo';
 import type {
   MapLayerMode,
@@ -61,13 +61,11 @@ export function TopBar({
   }
 
   const syncLabel =
-    syncStatus.mode === 'local'
-      ? 'Local Mode'
-      : syncStatus.state === 'syncing'
+    syncStatus.state === 'syncing'
       ? 'Syncing…'
       : syncStatus.state === 'error'
-      ? 'Sync Offline'
-      : 'Live Sheet';
+      ? 'Offline'
+      : 'Share';
 
   return (
     <header className="top-bar">
@@ -99,7 +97,7 @@ export function TopBar({
             type="button"
             className="shell-btn"
             onClick={onOpenSync}
-            aria-label="Sync and sharing settings"
+            aria-label="Share or install app"
           >
             <span
               className={`sync-dot ${
@@ -111,7 +109,7 @@ export function TopBar({
               }`}
               aria-hidden="true"
             />
-            <Cloud size={15} aria-hidden="true" />
+            <Share2 size={15} aria-hidden="true" />
             <span>{syncLabel}</span>
           </button>
         </div>

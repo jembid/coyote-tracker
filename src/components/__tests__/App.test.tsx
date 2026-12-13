@@ -139,16 +139,17 @@ describe('App end-to-end flows', () => {
     expect(screen.getAllByText(/Sightings \(1\)/i).length).toBeGreaterThan(0);
   });
 
-  it('opens Pet Safety and Sync Setup modals cleanly', () => {
+  it('opens Pet Safety and Share modals cleanly', () => {
     render(<App />);
 
     fireEvent.click(screen.getByRole('button', { name: /Pet safety guide/i }));
     expect(screen.getByRole('heading', { name: /Pet & Neighborhood Coyote Safety/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Got It/i }));
 
-    fireEvent.click(screen.getByRole('button', { name: /Sync and sharing settings/i }));
-    expect(screen.getByRole('heading', { name: /Free Google Sheet Sync/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Copy Apps Script \(Code\.gs\)/i })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Close sync setup/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Share or install app/i }));
+    expect(screen.getByRole('heading', { name: /Share & Install CoyoteTracker/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Copy Link/i })).toBeInTheDocument();
+    expect(screen.queryByText(/Apps Script/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Close share dialog/i }));
   });
 });
