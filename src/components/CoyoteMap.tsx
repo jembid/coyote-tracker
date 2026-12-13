@@ -96,7 +96,7 @@ export function CoyoteMap({
       center: startCenter,
       zoom: startZoom,
       zoomControl: false,
-      attributionControl: true,
+      attributionControl: false,
     });
 
     const streetLayer = L.tileLayer(

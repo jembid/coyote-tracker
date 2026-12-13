@@ -209,6 +209,10 @@ export function SyncSetupModal({
             <strong>Share &rarr; Add to Home Screen</strong>. On Android Chrome tap the menu &rarr;{' '}
             <strong>Install app</strong>.
           </div>
+
+          <p className="field-hint" style={{ margin: 0 }}>
+            Map data &amp; tiles &copy; Esri &middot; Interactive map powered by Leaflet.
+          </p>
         </div>
       </div>
     </div>
