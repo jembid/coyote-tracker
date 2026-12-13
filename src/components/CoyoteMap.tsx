@@ -70,7 +70,7 @@ export function CoyoteMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const streetLayerRef = useRef<L.TileLayer | null>(null);
-  const satLayerRef = useRef<L.TileLayer | null>(null);
+  const satLayerRef = useRef<L.LayerGroup | null>(null);
   const sightingsLayerRef = useRef<L.LayerGroup | null>(null);
   const userLayerRef = useRef<L.LayerGroup | null>(null);
   const pickingRef = useRef(isPickingLocation);
@@ -100,22 +100,33 @@ export function CoyoteMap({
     });
 
     const streetLayer = L.tileLayer(
-      'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
       {
-        subdomains: 'abcd',
+        maxNativeZoom: 18,
         maxZoom: 20,
         attribution:
-          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
+          'Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ, TomTom, Intermap, iPC, USGS, FAO, NPS, NRCAN, GeoBase, Kadaster NL, Ordnance Survey, Esri Japan, METI, Esri China (Hong Kong), and the GIS User Community',
       }
     );
 
-    const satLayer = L.tileLayer(
+    const satImagery = L.tileLayer(
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
       {
-        maxZoom: 19,
+        maxNativeZoom: 18,
+        maxZoom: 20,
         attribution: 'Tiles &copy; Esri',
       }
     );
+
+    const satLabels = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+      {
+        maxNativeZoom: 18,
+        maxZoom: 20,
+      }
+    );
+
+    const satLayer = L.layerGroup([satImagery, satLabels]);
 
     streetLayer.addTo(map);
 
