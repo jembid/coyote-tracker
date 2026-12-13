@@ -1,0 +1,54 @@
+:root {
+  /* Committed Trail-Blaze Wayfinding Palette */
+  --ct-shell-bg: #1a2e26;
+  --ct-shell-elevated: #243e33;
+  --ct-shell-border: rgba(247, 245, 239, 0.16);
+  --ct-shell-text: #f7f5ef;
+  --ct-shell-muted: #c8d2cc;
+
+  --ct-ground: #f7f5ef;
+  --ct-surface: #ffffff;
+  --ct-surface-subtle: #efece2;
+  --ct-hairline: #dad4c5;
+  --ct-hairline-strong: #bdb5a0;
+
+  --ct-ink: #16211b;
+  --ct-ink-muted: #46574e;
+
+  /* Trail-Blaze Accent & Semantic Freshness Tiers */
+  --ct-blaze: #eab308;
+  --ct-blaze-ink: #16211b;
+  --ct-active: #c81e1e;
+  --ct-active-bg: #fef2f2;
+  --ct-active-border: #fecaca;
+  --ct-recent: #b45309;
+  --ct-recent-bg: #fffbeb;
+  --ct-recent-border: #fde68a;
+  --ct-week: #0f766e;
+  --ct-week-bg: #f0fdfa;
+  --ct-week-border: #99f6e4;
+  --ct-older: #475569;
+  --ct-older-bg: #f8fafc;
+  --ct-older-border: #cbd5e1;
+
+  --ct-gps: #1d4ed8;
+  --ct-gps-ring: rgba(29, 78, 216, 0.22);
+
+  /* Typography */
+  --ct-font-sans: 'Public Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+  /* Radii & Elevation */
+  --ct-radius-sm: 6px;
+  --ct-radius-md: 10px;
+  --ct-radius-lg: 14px;
+  --ct-radius-pill: 9999px;
+
+  --ct-shadow-float: 0 4px 14px rgba(17, 29, 24, 0.18);
+  --ct-shadow-sheet: 0 -6px 24px rgba(17, 29, 24, 0.18);
+  --ct-shadow-dialog: 0 12px 32px rgba(17, 29, 24, 0.24);
+
+  /* Motion */
+  --ct-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ct-dur-fast: 150ms;
+  --ct-dur-med: 220ms;
+}
