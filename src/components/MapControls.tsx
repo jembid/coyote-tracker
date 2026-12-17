@@ -42,6 +42,14 @@ export function MapControls({
           <span className="legend-swatch" style={{ background: 'var(--ct-week)' }} />
           7d
         </span>
+        <span className="legend-item">
+          <span className="legend-swatch legend-swatch-attack" />
+          Attack
+        </span>
+        <span className="legend-item">
+          <span className="legend-swatch legend-swatch-den" />
+          Den
+        </span>
       </div>
 
       <div className="map-controls-right">

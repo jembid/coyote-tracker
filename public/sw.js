@@ -1,5 +1,14 @@
-const CACHE_NAME = 'coyotetracker-shell-v5';
-const APP_SHELL_URLS = ['./', './index.html', './manifest.webmanifest', './icons/favicon.svg', './icons/icon-192.png'];
+const CACHE_NAME = 'coyotetracker-shell-v7';
+const APP_SHELL_URLS = [
+  './',
+  './index.html',
+  './manifest.webmanifest',
+  './icons/favicon-32.png',
+  './icons/apple-touch-icon.png',
+  './icons/icon-192.png',
+  './images/coyote-portrait.png',
+  './images/coyote-full.png',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

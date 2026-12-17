@@ -2,17 +2,21 @@ import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
+  ATTACK_CAUTION_RADIUS_METERS,
   CAUTION_RADIUS_METERS,
   DEFAULT_CENTER,
   DEFAULT_ZOOM_NEIGHBORHOOD,
   DEFAULT_ZOOM_OVERVIEW,
+  DEN_TERRITORY_RADIUS_METERS,
 } from '../config';
-import { getFreshnessTier } from '../lib/geo';
+import { computeTerritoryClusters, getFreshnessTier } from '../lib/geo';
+import { createCanvasHeatLayer } from '../lib/heatLayer';
 import {
   DIRECTION_OPTIONS,
   type LatLngPoint,
   type MapLayerMode,
   type Sighting,
+  type WatchZone,
 } from '../types/sighting';
 
 interface CoyoteMapProps {
@@ -21,6 +25,10 @@ interface CoyoteMapProps {
   userPos: LatLngPoint | null;
   mapLayer: MapLayerMode;
   showCautionZones: boolean;
+  showHeatmap: boolean;
+  showTerritories: boolean;
+  watchZone: WatchZone | null;
+  allSightingsForLayers?: Sighting[];
   isPickingLocation: boolean;
   initialCenter: [number, number] | null;
   initialZoom: number | null;
@@ -47,15 +55,37 @@ function createSightingIcon(sighting: Sighting, isSelected: boolean): L.DivIcon 
   const safeAngle =
     typeof rawAngle === 'number' && Number.isFinite(rawAngle) ? Math.round(rawAngle) : null;
   const arrowHtml =
-    safeAngle !== null
+    safeAngle !== null && sighting.incidentType === 'sighting'
       ? `<span class="ct-dir-arrow" style="transform: translateX(-50%) rotate(${safeAngle}deg)"></span>`
       : '';
+  const verifiedBadge =
+    sighting.verificationStatus === 'verified'
+      ? '<span class="ct-verified-badge" aria-hidden="true">✓</span>'
+      : '';
+
+  if (sighting.incidentType === 'attack') {
+    return L.divIcon({
+      className: 'ct-marker-wrap',
+      iconSize: [36, 36],
+      iconAnchor: [18, 18],
+      html: `<div class="ct-pin ct-pin-attack${isSelected ? ' selected' : ''}">${verifiedBadge}<span>!</span></div>`,
+    });
+  }
+
+  if (sighting.incidentType === 'den') {
+    return L.divIcon({
+      className: 'ct-marker-wrap',
+      iconSize: [34, 34],
+      iconAnchor: [17, 17],
+      html: `<div class="ct-pin ct-pin-den${isSelected ? ' selected' : ''}">${verifiedBadge}<span>D</span></div>`,
+    });
+  }
 
   return L.divIcon({
     className: 'ct-marker-wrap',
     iconSize: [34, 34],
     iconAnchor: [17, 17],
-    html: `<div class="ct-pin tier-${tier}${isSelected ? ' selected' : ''}">${arrowHtml}<span>${countText}</span></div>`,
+    html: `<div class="ct-pin tier-${tier}${isSelected ? ' selected' : ''}">${arrowHtml}${verifiedBadge}<span>${countText}</span></div>`,
   });
 }
 
@@ -65,6 +95,10 @@ export function CoyoteMap({
   userPos,
   mapLayer,
   showCautionZones,
+  showHeatmap,
+  showTerritories,
+  watchZone,
+  allSightingsForLayers,
   isPickingLocation,
   initialCenter,
   initialZoom,
@@ -79,6 +113,9 @@ export function CoyoteMap({
   const streetLayerRef = useRef<L.TileLayer | null>(null);
   const satLayerRef = useRef<L.LayerGroup | null>(null);
   const sightingsLayerRef = useRef<L.LayerGroup | null>(null);
+  const territoriesLayerRef = useRef<L.LayerGroup | null>(null);
+  const watchZoneLayerRef = useRef<L.LayerGroup | null>(null);
+  const heatLayerRef = useRef<L.Layer | null>(null);
   const userLayerRef = useRef<L.LayerGroup | null>(null);
   const pickingRef = useRef(isPickingLocation);
   const onCenterRef = useRef(onCenterChange);
@@ -137,6 +174,8 @@ export function CoyoteMap({
 
     streetLayer.addTo(map);
 
+    const territoriesLayer = L.layerGroup().addTo(map);
+    const watchZoneLayer = L.layerGroup().addTo(map);
     const sightingsLayer = L.layerGroup().addTo(map);
     const userLayer = L.layerGroup().addTo(map);
 
@@ -154,6 +193,8 @@ export function CoyoteMap({
     mapRef.current = map;
     streetLayerRef.current = streetLayer;
     satLayerRef.current = satLayer;
+    territoriesLayerRef.current = territoriesLayer;
+    watchZoneLayerRef.current = watchZoneLayer;
     sightingsLayerRef.current = sightingsLayer;
     userLayerRef.current = userLayer;
 
@@ -169,6 +210,10 @@ export function CoyoteMap({
 
     return () => {
       observer.disconnect();
+      if (heatLayerRef.current && map.hasLayer(heatLayerRef.current)) {
+        map.removeLayer(heatLayerRef.current);
+      }
+      heatLayerRef.current = null;
       map.remove();
       mapRef.current = null;
     };
@@ -200,23 +245,134 @@ export function CoyoteMap({
     });
   }, [flyToTarget]);
 
-  // Render sighting markers & 250m pet caution zones
+  // Render activity heatmap layer
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (heatLayerRef.current) {
+      if (map.hasLayer(heatLayerRef.current)) {
+        map.removeLayer(heatLayerRef.current);
+      }
+      heatLayerRef.current = null;
+    }
+
+    if (!showHeatmap) return;
+
+    const source = allSightingsForLayers ?? sightings;
+    const nowMs = Date.now();
+    const dayMs = 24 * 60 * 60 * 1000;
+    const points = source.map((s) => {
+      const ageDays = Math.max(0, (nowMs - Date.parse(s.spottedAt)) / dayMs);
+      const recencyWeight = ageDays <= 1 ? 0.55 : ageDays <= 7 ? 0.4 : 0.25;
+      const typeBoost = s.incidentType === 'attack' ? 0.35 : s.incidentType === 'den' ? 0.25 : 0;
+      const countBoost = Math.min(0.2, (s.count - 1) * 0.05);
+      return {
+        lat: s.lat,
+        lng: s.lng,
+        weight: Math.min(0.95, recencyWeight + typeBoost + countBoost),
+      };
+    });
+
+    const layer = createCanvasHeatLayer(points);
+    if (layer) {
+      layer.addTo(map);
+      heatLayerRef.current = layer;
+    }
+  }, [showHeatmap, sightings, allSightingsForLayers]);
+
+  // Render territory cluster polygons
+  useEffect(() => {
+    const layer = territoriesLayerRef.current;
+    if (!layer) return;
+    layer.clearLayers();
+    if (!showTerritories || typeof L.polygon !== 'function') return;
+
+    const source = allSightingsForLayers ?? sightings;
+    const clusters = computeTerritoryClusters(source);
+    for (const c of clusters) {
+      L.polygon(c.polygon, {
+        color: '#b45309',
+        weight: 2,
+        dashArray: '6 4',
+        fillColor: '#eab308',
+        fillOpacity: 0.12,
+        interactive: false,
+      }).addTo(layer);
+    }
+  }, [showTerritories, sightings, allSightingsForLayers]);
+
+  // Render personal watch zone ring
+  useEffect(() => {
+    const layer = watchZoneLayerRef.current;
+    if (!layer) return;
+    layer.clearLayers();
+    if (!watchZone || !watchZone.enabled) return;
+
+    L.circle([watchZone.lat, watchZone.lng], {
+      radius: watchZone.radiusMeters,
+      color: '#1d4ed8',
+      weight: 2,
+      dashArray: '8 5',
+      fillColor: '#1d4ed8',
+      fillOpacity: 0.06,
+      interactive: false,
+    }).addTo(layer);
+  }, [watchZone]);
+
+  // Render sighting markers & caution zones
   useEffect(() => {
     const layer = sightingsLayerRef.current;
     if (!layer) return;
     layer.clearLayers();
 
-    for (const s of sightings) {
-      const tier = getFreshnessTier(s.spottedAt);
+    const nowMs = Date.now();
+    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
 
-      if (showCautionZones && tier === 'active') {
+    for (const s of sightings) {
+      const tier = getFreshnessTier(s.spottedAt, nowMs);
+      const ageMs = Math.max(0, nowMs - (Date.parse(s.spottedAt) || 0));
+
+      if (showCautionZones) {
+        if (s.incidentType === 'attack' && ageMs <= sevenDaysMs) {
+          L.circle([s.lat, s.lng], {
+            radius: ATTACK_CAUTION_RADIUS_METERS,
+            color: '#991b1b',
+            weight: 2,
+            dashArray: '6 4',
+            fillColor: '#c81e1e',
+            fillOpacity: 0.16,
+            interactive: false,
+          }).addTo(layer);
+        } else if (s.incidentType === 'den') {
+          L.circle([s.lat, s.lng], {
+            radius: DEN_TERRITORY_RADIUS_METERS,
+            color: '#b45309',
+            weight: 1.5,
+            dashArray: '5 5',
+            fillColor: '#eab308',
+            fillOpacity: 0.12,
+            interactive: false,
+          }).addTo(layer);
+        } else if (tier === 'active') {
+          L.circle([s.lat, s.lng], {
+            radius: CAUTION_RADIUS_METERS,
+            color: '#c81e1e',
+            weight: 1.5,
+            dashArray: '5 5',
+            fillColor: '#c81e1e',
+            fillOpacity: 0.11,
+            interactive: false,
+          }).addTo(layer);
+        }
+      } else if (showTerritories && s.incidentType === 'den') {
         L.circle([s.lat, s.lng], {
-          radius: CAUTION_RADIUS_METERS,
-          color: '#c81e1e',
+          radius: DEN_TERRITORY_RADIUS_METERS,
+          color: '#b45309',
           weight: 1.5,
           dashArray: '5 5',
-          fillColor: '#c81e1e',
-          fillOpacity: 0.11,
+          fillColor: '#eab308',
+          fillOpacity: 0.12,
           interactive: false,
         }).addTo(layer);
       }
@@ -224,7 +380,7 @@ export function CoyoteMap({
       const marker = L.marker([s.lat, s.lng], {
         icon: createSightingIcon(s, s.id === selectedId),
         keyboard: true,
-        title: `${s.count} coyote${s.count > 1 ? 's' : ''} (${tier})`,
+        title: `${s.incidentType}: ${s.count} coyote${s.count > 1 ? 's' : ''} (${tier})`,
       });
       marker.on('click', (e) => {
         L.DomEvent.stopPropagation(e);
@@ -232,7 +388,7 @@ export function CoyoteMap({
       });
       marker.addTo(layer);
     }
-  }, [sightings, selectedId, showCautionZones]);
+  }, [sightings, selectedId, showCautionZones, showTerritories]);
 
   // Render user GPS location & accuracy ring
   useEffect(() => {

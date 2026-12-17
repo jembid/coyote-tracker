@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Crosshair, LocateFixed, X } from 'lucide-react';
+import { AlertsModal } from './components/AlertsModal';
 import { CoyoteMap } from './components/CoyoteMap';
+import { DensTerritoriesModal } from './components/DensTerritoriesModal';
+import { EducationModal } from './components/EducationModal';
+import { FeatureHubModal } from './components/FeatureHubModal';
+import { FwcControlModal } from './components/FwcControlModal';
+import { HeatMapModal } from './components/HeatMapModal';
 import { MapControls } from './components/MapControls';
 import { ReportSheet } from './components/ReportSheet';
 import { SafetyTipsModal } from './components/SafetyTipsModal';
@@ -8,15 +14,21 @@ import { SightingDetail } from './components/SightingDetail';
 import { SightingsList } from './components/SightingsList';
 import { SyncSetupModal } from './components/SyncSetupModal';
 import { TopBar } from './components/TopBar';
+import { VerifiedRegistryModal } from './components/VerifiedRegistryModal';
 import {
+  clearWatchZone,
   DEFAULT_CENTER,
   DEFAULT_ZOOM_NEIGHBORHOOD,
   readConfiguredApiUrl,
   readSavedMapView,
   readSavedPin,
+  readWatchZone,
   saveMapView,
+  saveWatchZone,
 } from './config';
 import {
+  computeWatchZoneAlerts,
+  filterSightingsByCategory,
   filterSightingsByTime,
   formatDistance,
   haversineMeters,
@@ -36,10 +48,19 @@ import {
   readFlaggedIds,
   readLocalSightings,
   readOwnIds,
+  subscribeCloudAlerts,
+  unsubscribeCloudAlerts,
+  verifyCloudSighting,
+  verifyLocalSighting,
   writeLocalSightings,
 } from './lib/storage';
 import {
   BEHAVIOR_META,
+  DEFAULT_CONTACTS,
+  type AlertSubscriptionInput,
+  type CategoryFilter,
+  type HubModalId,
+  type IncidentType,
   type LatLngPoint,
   type MapLayerMode,
   type NewSightingInput,
@@ -47,6 +68,8 @@ import {
   type SortMode,
   type SyncStatus,
   type TimeFilter,
+  type VerificationStatus,
+  type WatchZone,
 } from './types/sighting';
 
 export function App() {
@@ -59,12 +82,20 @@ export function App() {
     state: 'idle',
     pinRequired: false,
     neighborhoodName: 'Neighborhood Watch',
+    adminPinEnabled: false,
+    emailAlertsEnabled: false,
+    ntfyTopic: '',
+    contacts: { ...DEFAULT_CONTACTS },
   }));
 
   const [timeFilter, setTimeFilter] = useState<TimeFilter>('7d');
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
   const [showCautionZones, setShowCautionZones] = useState<boolean>(true);
+  const [showHeatmap, setShowHeatmap] = useState<boolean>(false);
+  const [showTerritories, setShowTerritories] = useState<boolean>(false);
   const [mapLayer, setMapLayer] = useState<MapLayerMode>('street');
   const [sortMode, setSortMode] = useState<SortMode>('newest');
+  const [watchZone, setWatchZone] = useState<WatchZone | null>(() => readWatchZone());
 
   const [userPos, setUserPos] = useState<LatLngPoint | null>(null);
   const [gpsStatus, setGpsStatus] = useState<'idle' | 'loading' | 'active' | 'error'>('idle');
@@ -102,14 +133,14 @@ export function App() {
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isPickingLocation, setIsPickingLocation] = useState<boolean>(false);
+  const [reportMode, setReportMode] = useState<IncidentType>('sighting');
   const [reportCoords, setReportCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isDetailBusy, setIsDetailBusy] = useState<boolean>(false);
 
   const [mobileListOpen, setMobileListOpen] = useState<boolean>(false);
-  const [syncModalOpen, setSyncModalOpen] = useState<boolean>(false);
-  const [safetyModalOpen, setSafetyModalOpen] = useState<boolean>(false);
+  const [activeModal, setActiveModal] = useState<HubModalId>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [ownIds, setOwnIds] = useState<Set<string>>(() => readOwnIds());
   const [confirmedIds, setConfirmedIds] = useState<Set<string>>(() => readConfirmedIds());
@@ -132,6 +163,10 @@ export function App() {
         state: 'idle',
         pinRequired: false,
         neighborhoodName: 'Neighborhood Watch',
+        adminPinEnabled: false,
+        emailAlertsEnabled: false,
+        ntfyTopic: '',
+        contacts: { ...DEFAULT_CONTACTS },
       });
       setSightings(readLocalSightings());
       return;
@@ -147,6 +182,10 @@ export function App() {
         lastSyncedAt: new Date().toISOString(),
         pinRequired: result.pinRequired,
         neighborhoodName: result.neighborhoodName,
+        adminPinEnabled: result.adminPinEnabled,
+        emailAlertsEnabled: result.emailAlertsEnabled,
+        ntfyTopic: result.ntfyTopic,
+        contacts: result.contacts,
       });
     } catch (err) {
       setSyncStatus((prev) => ({
@@ -177,15 +216,53 @@ export function App() {
     }
   }, [sightings]);
 
+  const timeFilteredSightings = useMemo(
+    () =>
+      filterSightingsByTime(
+        sightings,
+        timeFilter,
+        Date.now(),
+        categoryFilter === 'den' || showTerritories
+      ),
+    [sightings, timeFilter, categoryFilter, showTerritories]
+  );
+
   const filteredSightings = useMemo(
-    () => filterSightingsByTime(sightings, timeFilter),
-    [sightings, timeFilter]
+    () => filterSightingsByCategory(timeFilteredSightings, categoryFilter),
+    [timeFilteredSightings, categoryFilter]
   );
 
   const alertSummary = useMemo(
     () => summarizeNeighborhoodAlert(filteredSightings, userPos),
     [filteredSightings, userPos]
   );
+
+  const watchZoneAlerts = useMemo(
+    () => computeWatchZoneAlerts(sightings, watchZone),
+    [sightings, watchZone]
+  );
+
+  const hubCounts = useMemo(() => {
+    const attacks = sightings.filter((s) => s.incidentType === 'attack').length;
+    const dens = sightings.filter((s) => s.incidentType === 'den' || s.behavior === 'den_pups').length;
+    const petIncidents = sightings.filter(
+      (s) => s.incidentType === 'attack' || s.behavior === 'approached'
+    ).length;
+    const verified = sightings.filter(
+      (s) =>
+        s.verificationStatus === 'verified' ||
+        s.verificationStatus === 'community' ||
+        s.incidentType === 'attack'
+    ).length;
+    return {
+      total: filteredSightings.length,
+      attacks,
+      dens,
+      petIncidents,
+      verified,
+      unreadAlerts: watchZoneAlerts.unreadCount,
+    };
+  }, [sightings, filteredSightings.length, watchZoneAlerts.unreadCount]);
 
   const selectedSighting = useMemo(
     () => sightings.find((s) => s.id === selectedId) ?? null,
@@ -237,13 +314,16 @@ export function App() {
     saveMapView({ lat, lng, zoom });
   }, []);
 
-  const handleStartReport = useCallback(() => {
+  const handleStartReport = useCallback((mode: IncidentType = 'sighting') => {
+    setReportMode(mode);
+    setActiveModal(null);
     setSelectedId(null);
     setMobileListOpen(false);
     setIsPickingLocation(true);
   }, []);
 
   const handleMapClickIdle = useCallback((lat: number, lng: number) => {
+    setReportMode('sighting');
     setSelectedId(null);
     setFlyToTarget({ lat, lng, zoom: Math.max(mapCenterRef.current.zoom, 15), nonce: Date.now() });
     mapCenterRef.current = { lat, lng, zoom: Math.max(mapCenterRef.current.zoom, 15) };
@@ -274,7 +354,13 @@ export function App() {
         setReportCoords(null);
         setSelectedId(created.id);
         setFlyToTarget({ lat: created.lat, lng: created.lng, zoom: 16, nonce: Date.now() });
-        showToast('Coyote alert posted to the neighborhood map');
+        if (created.incidentType === 'attack') {
+          showToast('Attack alert posted — FWC & Animal Control details available below');
+        } else if (created.incidentType === 'den') {
+          showToast('Coyote den / territory added to the neighborhood map');
+        } else {
+          showToast('Coyote alert posted to the neighborhood map');
+        }
       } catch (err) {
         setSubmitError(err instanceof Error ? err.message : 'Could not post sighting.');
       } finally {
@@ -291,7 +377,20 @@ export function App() {
         if (apiUrl) {
           const nextCount = await confirmCloudSighting(apiUrl, id);
           setSightings((prev) =>
-            prev.map((item) => (item.id === id ? { ...item, confirmations: nextCount } : item))
+            prev.map((item) =>
+              item.id === id
+                ? {
+                    ...item,
+                    confirmations: nextCount,
+                    verificationStatus:
+                      item.verificationStatus === 'verified'
+                        ? 'verified'
+                        : nextCount >= 2
+                        ? 'community'
+                        : 'unverified',
+                  }
+                : item
+            )
           );
         } else {
           setSightings(confirmLocalSighting(id));
@@ -300,6 +399,55 @@ export function App() {
         showToast('Confirmed coyote still active nearby');
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Could not confirm sighting');
+      } finally {
+        setIsDetailBusy(false);
+      }
+    },
+    [apiUrl, showToast]
+  );
+
+  const handleVerifySighting = useCallback(
+    async (
+      id: string,
+      adminPin: string,
+      status: VerificationStatus,
+      caseNumber: string,
+      verificationNote: string
+    ) => {
+      setIsDetailBusy(true);
+      try {
+        if (apiUrl) {
+          const res = await verifyCloudSighting(
+            apiUrl,
+            id,
+            adminPin,
+            status,
+            caseNumber,
+            verificationNote
+          );
+          setSightings((prev) =>
+            prev.map((item) =>
+              item.id === id
+                ? {
+                    ...item,
+                    verificationStatus:
+                      res.verificationStatus === 'verified'
+                        ? 'verified'
+                        : item.confirmations >= 2
+                        ? 'community'
+                        : 'unverified',
+                    caseNumber: res.caseNumber || undefined,
+                    verificationNote: res.verificationNote || undefined,
+                  }
+                : item
+            )
+          );
+        } else {
+          setSightings(verifyLocalSighting(id, status, caseNumber, verificationNote));
+        }
+        showToast(
+          status === 'verified' ? 'Incident marked Moderator Verified' : 'Verification badge removed'
+        );
       } finally {
         setIsDetailBusy(false);
       }
@@ -345,7 +493,8 @@ export function App() {
         ? ` (${formatDistance(haversineMeters(userPos.lat, userPos.lng, s.lat, s.lng))} away)`
         : '';
       const place = s.landmark || `${s.lat.toFixed(4)}, ${s.lng.toFixed(4)}`;
-      const text = `Coyote Alert: ${s.count} ${s.count === 1 ? 'coyote' : 'coyotes'} (${
+      const prefix = s.incidentType === 'attack' ? 'Coyote Attack Alert' : 'Coyote Alert';
+      const text = `${prefix}: ${s.count} ${s.count === 1 ? 'coyote' : 'coyotes'} (${
         BEHAVIOR_META[s.behavior].shortLabel
       }) near ${place}${distPart}. Protect pets!`;
       const shareUrl = `${window.location.origin}${window.location.pathname}#sighting=${encodeURIComponent(
@@ -363,7 +512,7 @@ export function App() {
         // User cancelled native share sheet
       }
     },
-    [apiUrl, showToast, userPos]
+    [showToast, userPos]
   );
 
   const handleLoadDemo = useCallback(() => {
@@ -393,14 +542,70 @@ export function App() {
     showToast('Sample markers cleared');
   }, [apiUrl, showToast]);
 
-  const handleSelectFromList = useCallback((id: string) => {
-    setSelectedId(id);
-    setMobileListOpen(false);
-    const target = sightings.find((s) => s.id === id);
-    if (target) {
-      setFlyToTarget({ lat: target.lat, lng: target.lng, zoom: 16, nonce: Date.now() });
-    }
-  }, [sightings]);
+  const handleSelectFromList = useCallback(
+    (id: string) => {
+      setSelectedId(id);
+      setMobileListOpen(false);
+      const target = sightings.find((s) => s.id === id);
+      if (target) {
+        setFlyToTarget({ lat: target.lat, lng: target.lng, zoom: 16, nonce: Date.now() });
+      }
+    },
+    [sightings]
+  );
+
+  const handleSaveWatchZone = useCallback(
+    (zone: WatchZone) => {
+      saveWatchZone(zone);
+      setWatchZone(zone);
+      setFlyToTarget({ lat: zone.lat, lng: zone.lng, zoom: 15, nonce: Date.now() });
+      showToast('Personal Watch Zone saved');
+    },
+    [showToast]
+  );
+
+  const handleClearWatchZone = useCallback(() => {
+    clearWatchZone();
+    setWatchZone(null);
+    showToast('Personal Watch Zone removed');
+  }, [showToast]);
+
+  const handleMarkWatchRead = useCallback(() => {
+    if (!watchZone) return;
+    const updated: WatchZone = { ...watchZone, lastCheckedAt: new Date().toISOString() };
+    saveWatchZone(updated);
+    setWatchZone(updated);
+    showToast('Watch Zone alerts marked read');
+  }, [watchZone, showToast]);
+
+  const handleSubscribeEmail = useCallback(
+    async (input: AlertSubscriptionInput): Promise<string> => {
+      if (!apiUrl) {
+        throw new Error('Connect Google Sheet sync to activate email alerts.');
+      }
+      const res = await subscribeCloudAlerts(apiUrl, input);
+      return res.message;
+    },
+    [apiUrl]
+  );
+
+  const handleUnsubscribeEmail = useCallback(
+    async (email: string): Promise<string> => {
+      if (!apiUrl) {
+        throw new Error('Connect Google Sheet sync to manage email alerts.');
+      }
+      const res = await unsubscribeCloudAlerts(apiUrl, email);
+      return res.message;
+    },
+    [apiUrl]
+  );
+
+  const pinInstructionText =
+    reportMode === 'attack'
+      ? 'Move the map to place the pin where the attack occurred'
+      : reportMode === 'den'
+      ? 'Move the map to place the pin near the suspected den'
+      : 'Move the map to place the pin where you saw the coyote';
 
   return (
     <div className="app-shell">
@@ -409,12 +614,18 @@ export function App() {
         summary={alertSummary}
         timeFilter={timeFilter}
         onTimeFilterChange={setTimeFilter}
+        categoryFilter={categoryFilter}
+        onCategoryFilterChange={setCategoryFilter}
         showCautionZones={showCautionZones}
         onToggleCautionZones={() => setShowCautionZones((v) => !v)}
+        showHeatmap={showHeatmap}
+        onToggleHeatmap={() => setShowHeatmap((v) => !v)}
         mapLayer={mapLayer}
         onToggleMapLayer={() => setMapLayer((m) => (m === 'street' ? 'satellite' : 'street'))}
-        onOpenSync={() => setSyncModalOpen(true)}
-        onOpenSafety={() => setSafetyModalOpen(true)}
+        unreadWatchAlerts={watchZoneAlerts.unreadCount}
+        onOpenHub={() => setActiveModal('hub')}
+        onOpenSync={() => setActiveModal('sync')}
+        onOpenSafety={() => setActiveModal('safety')}
       />
 
       <main className="workspace">
@@ -427,7 +638,7 @@ export function App() {
             hasDemoSightings={hasDemoSightings}
             onSortChange={setSortMode}
             onSelectSighting={handleSelectFromList}
-            onStartReport={handleStartReport}
+            onStartReport={() => handleStartReport('sighting')}
             onLoadDemo={handleLoadDemo}
             onClearDemo={handleClearDemo}
           />
@@ -440,6 +651,10 @@ export function App() {
             userPos={userPos}
             mapLayer={mapLayer}
             showCautionZones={showCautionZones}
+            showHeatmap={showHeatmap}
+            showTerritories={showTerritories}
+            watchZone={watchZone}
+            allSightingsForLayers={timeFilteredSightings}
             isPickingLocation={isPickingLocation}
             initialCenter={initialCenter}
             initialZoom={initialZoom}
@@ -463,7 +678,7 @@ export function App() {
 
               <div className="pin-confirm-bar" role="region" aria-label="Confirm sighting location">
                 <div className="pin-confirm-header">
-                  <span>Move the map to place the pin where you saw the coyote</span>
+                  <span>{pinInstructionText}</span>
                 </div>
                 <div className="pin-confirm-actions">
                   <button
@@ -506,7 +721,7 @@ export function App() {
             onRefreshSync={() => void syncFromCloud(apiUrl)}
             onZoomIn={() => zoomControlsRef.current.zoomIn()}
             onZoomOut={() => zoomControlsRef.current.zoomOut()}
-            onStartReport={handleStartReport}
+            onStartReport={() => handleStartReport('sighting')}
             onOpenMobileList={() => setMobileListOpen(true)}
           />
         </section>
@@ -539,7 +754,7 @@ export function App() {
               hasDemoSightings={hasDemoSightings}
               onSortChange={setSortMode}
               onSelectSighting={handleSelectFromList}
-              onStartReport={handleStartReport}
+              onStartReport={() => handleStartReport('sighting')}
               onLoadDemo={handleLoadDemo}
               onClearDemo={handleClearDemo}
             />
@@ -551,6 +766,7 @@ export function App() {
         <ReportSheet
           lat={reportCoords.lat}
           lng={reportCoords.lng}
+          initialIncidentType={reportMode}
           pinRequired={syncStatus.pinRequired}
           isSubmitting={isSubmitting}
           submitError={submitError}
@@ -570,6 +786,7 @@ export function App() {
           hasConfirmed={confirmedIds.has(selectedSighting.id)}
           hasFlagged={flaggedIds.has(selectedSighting.id)}
           isCloudMode={syncStatus.mode === 'cloud'}
+          adminPinEnabled={syncStatus.adminPinEnabled}
           isBusy={isDetailBusy}
           onClose={() => setSelectedId(null)}
           onCenterMap={(s) => {
@@ -580,17 +797,103 @@ export function App() {
           onFlag={(id) => void handleFlagSighting(id)}
           onDeleteLocal={handleDeleteLocalSighting}
           onShare={(s) => void handleShareSighting(s)}
+          onOpenFwc={() => {
+            setSelectedId(null);
+            setActiveModal('fwc');
+          }}
+          onVerify={handleVerifySighting}
         />
       )}
 
-      {syncModalOpen && (
-        <SyncSetupModal
+      {activeModal === 'hub' && (
+        <FeatureHubModal
+          counts={hubCounts}
+          showHeatmap={showHeatmap}
+          onClose={() => setActiveModal(null)}
+          onStartReport={(mode) => handleStartReport(mode)}
+          onOpenModal={(modal) => setActiveModal(modal)}
+          onResetToMap={() => {
+            setCategoryFilter('all');
+            setActiveModal(null);
+          }}
+        />
+      )}
+
+      {activeModal === 'sync' && (
+        <SyncSetupModal syncStatus={syncStatus} onClose={() => setActiveModal(null)} />
+      )}
+
+      {activeModal === 'safety' && (
+        <SafetyTipsModal
+          sightings={sightings}
+          onClose={() => setActiveModal(null)}
+          onSelectSighting={handleSelectFromList}
+          onStartAttackReport={() => handleStartReport('attack')}
+          onOpenFwc={() => setActiveModal('fwc')}
+        />
+      )}
+
+      {activeModal === 'education' && <EducationModal onClose={() => setActiveModal(null)} />}
+
+      {activeModal === 'fwc' && (
+        <FwcControlModal
+          cloudContacts={syncStatus.contacts}
+          latestSighting={sightings[0] ?? null}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === 'dens' && (
+        <DensTerritoriesModal
+          sightings={sightings}
+          showTerritories={showTerritories}
+          onToggleTerritories={() => setShowTerritories((v) => !v)}
+          onSelectDen={(id) => {
+            setCategoryFilter('all');
+            handleSelectFromList(id);
+          }}
+          onReportDen={() => handleStartReport('den')}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === 'heatmap' && (
+        <HeatMapModal
+          sightings={timeFilteredSightings}
+          showHeatmap={showHeatmap}
+          onToggleHeatmap={() => setShowHeatmap((v) => !v)}
+          onViewOnMap={() => {
+            setShowHeatmap(true);
+            setActiveModal(null);
+          }}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === 'registry' && (
+        <VerifiedRegistryModal
+          sightings={sightings}
+          onSelectSighting={handleSelectFromList}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === 'alerts' && (
+        <AlertsModal
+          sightings={sightings}
+          watchZone={watchZone}
+          userPos={userPos}
+          mapCenter={{ lat: mapCenterRef.current.lat, lng: mapCenterRef.current.lng }}
           syncStatus={syncStatus}
-          onClose={() => setSyncModalOpen(false)}
+          onSaveWatchZone={handleSaveWatchZone}
+          onClearWatchZone={handleClearWatchZone}
+          onMarkWatchRead={handleMarkWatchRead}
+          onSelectSighting={handleSelectFromList}
+          onSubscribeEmail={handleSubscribeEmail}
+          onUnsubscribeEmail={handleUnsubscribeEmail}
+          onClose={() => setActiveModal(null)}
         />
       )}
-
-      {safetyModalOpen && <SafetyTipsModal onClose={() => setSafetyModalOpen(false)} />}
 
       {toastMsg && (
         <div className="toast-banner" role="status" aria-live="polite">

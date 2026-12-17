@@ -1,4 +1,4 @@
-import { Compass, Crosshair, MapPin, Sparkles, Trash2 } from 'lucide-react';
+import { Compass, Crosshair, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
 import {
   formatDistance,
   formatRelativeTime,
@@ -79,9 +79,13 @@ export function SightingsList({
       <div className="feed-list">
         {sorted.length === 0 ? (
           <div className="empty-state">
-            <div className="empty-icon" aria-hidden="true">
-              <MapPin size={22} />
-            </div>
+            <img
+              src="./images/coyote-full.png"
+              alt=""
+              className="empty-mascot-img"
+              width={92}
+              height={120}
+            />
             <h3>No coyote sightings in this window</h3>
             <p>
               Tap the GPS button to jump to your neighborhood, or mark a sighting on the map to warn
@@ -106,6 +110,21 @@ export function SightingsList({
               ? formatDistance(haversineMeters(userPos.lat, userPos.lng, item.lat, item.lng))
               : null;
 
+            const badgeClass =
+              item.incidentType === 'attack'
+                ? 'type-attack'
+                : item.incidentType === 'den'
+                ? 'type-den'
+                : `tier-${tier}`;
+            const badgeText =
+              item.incidentType === 'attack'
+                ? '!'
+                : item.incidentType === 'den'
+                ? 'D'
+                : item.count >= 5
+                ? '5+'
+                : item.count;
+
             return (
               <button
                 key={item.id}
@@ -113,8 +132,8 @@ export function SightingsList({
                 className={`sighting-row ${selectedId === item.id ? 'selected' : ''}`}
                 onClick={() => onSelectSighting(item.id)}
               >
-                <div className={`row-count-badge tier-${tier} tabular`} aria-hidden="true">
-                  {item.count >= 5 ? '5+' : item.count}
+                <div className={`row-count-badge ${badgeClass} tabular`} aria-hidden="true">
+                  {badgeText}
                 </div>
                 <div className="row-body">
                   <div className="row-top">
@@ -126,8 +145,20 @@ export function SightingsList({
                   </div>
                   <div className="row-meta">
                     <span className={`tier-tag tier-${tier}`}>{getFreshnessLabel(tier)}</span>
+                    {item.incidentType === 'attack' && (
+                      <span className="tier-tag tier-active">Attack</span>
+                    )}
+                    {item.incidentType === 'den' && (
+                      <span className="tier-tag tier-recent">Den</span>
+                    )}
+                    {item.verificationStatus === 'verified' && (
+                      <span className="tier-tag tier-verified">
+                        <ShieldCheck size={11} style={{ marginRight: 2 }} aria-hidden="true" />
+                        Verified
+                      </span>
+                    )}
                     <span>{behaviorMeta.shortLabel}</span>
-                    {item.direction !== 'unknown' && (
+                    {item.direction !== 'unknown' && item.incidentType === 'sighting' && (
                       <span className="tabular">
                         <Compass size={11} style={{ verticalAlign: '-1px' }} aria-hidden="true" />{' '}
                         {item.direction === 'stationary' ? 'Stationary' : `Heading ${item.direction}`}

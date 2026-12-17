@@ -29,6 +29,7 @@ vi.mock('leaflet', () => {
       layerGroup: vi.fn(layerGroup),
       divIcon: vi.fn((opts) => opts),
       circle: vi.fn(() => ({ addTo: vi.fn().mockReturnThis() })),
+      polygon: vi.fn(() => ({ addTo: vi.fn().mockReturnThis() })),
       marker: vi.fn(() => ({ on: vi.fn().mockReturnThis(), addTo: vi.fn().mockReturnThis() })),
       DomEvent: { stopPropagation: vi.fn() },
     },

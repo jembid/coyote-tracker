@@ -59,6 +59,22 @@ export function SyncSetupModal({ syncStatus, onClose }: SyncSetupModalProps) {
         </div>
 
         <div className="sheet-body">
+          <div className="mascot-hero-card">
+            <img
+              src="./images/coyote-full.png"
+              alt="CoyoteTracker mascot"
+              className="mascot-hero-img"
+              width={78}
+              height={102}
+            />
+            <div>
+              <strong>Keep {syncStatus.neighborhoodName} Informed</strong>
+              <p className="field-hint" style={{ margin: '4px 0 0' }}>
+                Free forever for neighbors—zero logins, zero fees, and instant mobile install.
+              </p>
+            </div>
+          </div>
+
           <div
             className={`alert-banner ${
               syncStatus.state === 'error' ? 'error' : syncStatus.mode === 'cloud' ? 'success' : 'info'
